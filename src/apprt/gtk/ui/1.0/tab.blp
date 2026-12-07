@@ -17,6 +17,7 @@ template $GhosttyTab: Box {
     split_tree.active-surface as <$GhosttySurface>.bell-ringing
     ) as <string>;
   tooltip: bind split_tree.active-surface as <$GhosttySurface>.pwd;
+  directory-tab-color: bind split_tree.active-surface as <$GhosttySurface>.tab-color;
 
   $GhosttySplitTree split_tree {
     notify::active-surface => $notify_active_surface();

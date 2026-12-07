@@ -2334,6 +2334,37 @@ keybind: Keybinds = .{},
 /// Available since: 1.5.0
 @"window-close-tab-focus": WindowCloseTabFocus = .right,
 
+/// Color a tab based on the working directory of its focused terminal.
+/// The value is a directory and a color separated by `=`, for example:
+///
+///     tab-color-directory = ~/work=red
+///     tab-color-directory = ~/personal=green
+///
+/// This can be repeated multiple times to add more directories. A
+/// directory matches itself and every directory below it. If more than
+/// one directory matches, the longest (most specific) one wins. Use the
+/// color `none` to exempt a subdirectory from a broader match.
+///
+/// Directories must be absolute paths. A leading `~/` is expanded to
+/// the home directory. Symbolic links are not resolved, so the
+/// directory must match the working directory as the shell reports it.
+///
+/// Valid colors are `none`, `blue`, `purple`, `pink`, `red`, `orange`,
+/// `yellow`, `green`, `teal`, and `graphite`. The exact shade of each
+/// color is up to the platform.
+///
+/// The working directory of a terminal is only known if the running
+/// program reports it, for example via shell integration (OSC 7), or
+/// from the directory the terminal was started in.
+///
+/// A tab color picked manually from the tab context menu takes
+/// precedence over a color from this configuration.
+///
+/// Set this to an empty value to reset the list of directories.
+///
+/// Available since: 1.5.0
+@"tab-color-directory": RepeatableTabColorDirectory = .{},
+
 /// Whether to show the tab bar.
 ///
 /// Valid values:
@@ -4947,6 +4978,9 @@ pub fn finalize(self: *Config) !void {
     }
     try wd.finalize(alloc);
     self.@"working-directory" = wd;
+
+    // Expand tilde paths in our tab color directories
+    try self.@"tab-color-directory".finalize(alloc);
 
     // Apprt-specific defaults
     switch (build_config.app_runtime) {
@@ -8857,6 +8891,280 @@ pub const FontShapingBreak = packed struct {
     cursor: bool = true,
 };
 
+/// See "tab-color-directory" for documentation.
+pub const RepeatableTabColorDirectory = struct {
+    const Self = @This();
+
+    pub const Entry = struct {
+        path: [:0]const u8,
+        color: TabColor,
+    };
+
+    // Allocator for the list is the arena for the parent config.
+    list: std.ArrayList(Entry) = .empty,
+
+    pub fn parseCLI(self: *Self, alloc: Allocator, input_: ?[]const u8) !void {
+        const input = input_ orelse return error.ValueRequired;
+
+        // Empty value resets the list
+        if (input.len == 0) {
+            self.list.clearRetainingCapacity();
+            return;
+        }
+
+        // A color never contains "=" but a path can, so we split
+        // on the last one.
+        const idx = std.mem.lastIndexOfScalar(u8, input, '=') orelse
+            return error.InvalidValue;
+        const whitespace = " \t";
+        const path = trimTrailingSeparators(
+            std.mem.trim(u8, input[0..idx], whitespace),
+        );
+        const color = std.meta.stringToEnum(
+            TabColor,
+            std.mem.trim(u8, input[idx + 1 ..], whitespace),
+        ) orelse return error.InvalidValue;
+
+        // Relative paths would depend on where Ghostty was launched,
+        // so we only allow absolute paths or paths relative to home.
+        if (!std.mem.startsWith(u8, path, "~/") and
+            !std.fs.path.isAbsolute(path)) return error.InvalidValue;
+
+        try self.list.append(alloc, .{
+            .path = try alloc.dupeSentinel(u8, path, 0),
+            .color = color,
+        });
+    }
+
+    /// Expand tilde paths. This is called once the config is loaded.
+    pub fn finalize(self: *Self, alloc: Allocator) Allocator.Error!void {
+        var buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        for (self.list.items) |*entry| {
+            const expanded = expandHome(entry.path, &buf);
+            if (std.mem.eql(u8, expanded, entry.path)) continue;
+            entry.path = try alloc.dupeSentinel(u8, expanded, 0);
+        }
+    }
+
+    /// Deep copy of the struct. Required by Config.
+    pub fn clone(self: *const Self, alloc: Allocator) Allocator.Error!Self {
+        var list = try std.ArrayList(Entry).initCapacity(
+            alloc,
+            self.list.items.len,
+        );
+        errdefer {
+            for (list.items) |entry| alloc.free(entry.path);
+            list.deinit(alloc);
+        }
+        for (self.list.items) |entry| {
+            list.appendAssumeCapacity(.{
+                .path = try alloc.dupeSentinel(u8, entry.path, 0),
+                .color = entry.color,
+            });
+        }
+
+        return .{ .list = list };
+    }
+
+    /// Compare if two of our value are equal. Required by Config.
+    pub fn equal(self: Self, other: Self) bool {
+        const itemsA = self.list.items;
+        const itemsB = other.list.items;
+        if (itemsA.len != itemsB.len) return false;
+        for (itemsA, itemsB) |a, b| {
+            if (a.color != b.color) return false;
+            if (!std.mem.eql(u8, a.path, b.path)) return false;
+        } else return true;
+    }
+
+    /// Used by Formatter
+    pub fn formatEntry(self: Self, formatter: formatterpkg.EntryFormatter) !void {
+        // If no items, we want to render an empty field.
+        if (self.list.items.len == 0) {
+            try formatter.formatEntry(void, {});
+            return;
+        }
+
+        for (self.list.items) |entry| {
+            try formatter.writer.print("{s} = {s}={t}\n", .{
+                formatter.name,
+                entry.path,
+                entry.color,
+            });
+        }
+    }
+
+    /// Returns the tab color for the given working directory. The
+    /// longest matching directory wins. If two entries have the same
+    /// directory, the later one wins so that later configuration
+    /// overrides earlier configuration.
+    pub fn get(self: Self, pwd: []const u8) TabColor {
+        var result: TabColor = .none;
+        var result_len: usize = 0;
+        var found = false;
+        for (self.list.items) |entry| {
+            if (!dirContains(entry.path, pwd)) continue;
+            if (found and entry.path.len < result_len) continue;
+            result = entry.color;
+            result_len = entry.path.len;
+            found = true;
+        }
+
+        return result;
+    }
+
+    /// Returns true if `pwd` is `dir` or a descendant of `dir`. This
+    /// compares whole path components so that "/a/b" doesn't
+    /// contain "/a/bc".
+    fn dirContains(dir: []const u8, pwd: []const u8) bool {
+        if (!std.mem.startsWith(u8, pwd, dir)) return false;
+        if (pwd.len == dir.len) return true;
+
+        // The root directory ends in a separator already.
+        if (std.fs.path.isSep(dir[dir.len - 1])) return true;
+        return std.fs.path.isSep(pwd[dir.len]);
+    }
+
+    fn trimTrailingSeparators(path: []const u8) []const u8 {
+        var result = path;
+        while (result.len > 1 and std.fs.path.isSep(result[result.len - 1])) {
+            result = result[0 .. result.len - 1];
+        }
+
+        return result;
+    }
+
+    test "parseCLI" {
+        const testing = std.testing;
+        var arena = ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const alloc = arena.allocator();
+
+        var list: Self = .{};
+        try list.parseCLI(alloc, "/a=red");
+        try list.parseCLI(alloc, " /b/ = green ");
+        try list.parseCLI(alloc, "/c=d=none");
+        try list.parseCLI(alloc, "~/e=blue");
+        try testing.expectEqual(@as(usize, 4), list.list.items.len);
+        try testing.expectEqualStrings("/a", list.list.items[0].path);
+        try testing.expectEqual(TabColor.red, list.list.items[0].color);
+        try testing.expectEqualStrings("/b", list.list.items[1].path);
+        try testing.expectEqual(TabColor.green, list.list.items[1].color);
+        try testing.expectEqualStrings("/c=d", list.list.items[2].path);
+        try testing.expectEqual(TabColor.none, list.list.items[2].color);
+        try testing.expectEqualStrings("~/e", list.list.items[3].path);
+
+        try list.parseCLI(alloc, "");
+        try testing.expectEqual(@as(usize, 0), list.list.items.len);
+    }
+
+    test "parseCLI invalid" {
+        const testing = std.testing;
+        var arena = ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const alloc = arena.allocator();
+
+        var list: Self = .{};
+        try testing.expectError(error.ValueRequired, list.parseCLI(alloc, null));
+        try testing.expectError(error.InvalidValue, list.parseCLI(alloc, "/a"));
+        try testing.expectError(error.InvalidValue, list.parseCLI(alloc, "/a=nope"));
+        try testing.expectError(error.InvalidValue, list.parseCLI(alloc, "a=red"));
+        try testing.expectError(error.InvalidValue, list.parseCLI(alloc, "=red"));
+        try testing.expectError(error.InvalidValue, list.parseCLI(alloc, "~=red"));
+        try testing.expectEqual(@as(usize, 0), list.list.items.len);
+    }
+
+    test "get" {
+        const testing = std.testing;
+        var arena = ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const alloc = arena.allocator();
+
+        var list: Self = .{};
+        try testing.expectEqual(TabColor.none, list.get("/a"));
+
+        try list.parseCLI(alloc, "/a/b/c=blue");
+        try list.parseCLI(alloc, "/a=red");
+        try list.parseCLI(alloc, "/a/b=none");
+
+        try testing.expectEqual(TabColor.red, list.get("/a"));
+        try testing.expectEqual(TabColor.red, list.get("/a/"));
+        try testing.expectEqual(TabColor.red, list.get("/a/x"));
+        try testing.expectEqual(TabColor.none, list.get("/a/b"));
+        try testing.expectEqual(TabColor.none, list.get("/a/b/x"));
+        try testing.expectEqual(TabColor.blue, list.get("/a/b/c"));
+        try testing.expectEqual(TabColor.blue, list.get("/a/b/c/x"));
+
+        // Only whole path components match
+        try testing.expectEqual(TabColor.none, list.get("/ab"));
+        try testing.expectEqual(TabColor.red, list.get("/a/bc"));
+        try testing.expectEqual(TabColor.none, list.get("/"));
+        try testing.expectEqual(TabColor.none, list.get(""));
+    }
+
+    test "get root and duplicates" {
+        const testing = std.testing;
+        var arena = ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const alloc = arena.allocator();
+
+        var list: Self = .{};
+        try list.parseCLI(alloc, "/=graphite");
+        try list.parseCLI(alloc, "/a=red");
+        try list.parseCLI(alloc, "/a=green");
+
+        try testing.expectEqual(TabColor.graphite, list.get("/"));
+        try testing.expectEqual(TabColor.graphite, list.get("/b"));
+        try testing.expectEqual(TabColor.green, list.get("/a/x"));
+    }
+
+    test "clone and equal" {
+        const testing = std.testing;
+        var arena = ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const alloc = arena.allocator();
+
+        var list: Self = .{};
+        try list.parseCLI(alloc, "/a=red");
+        try list.parseCLI(alloc, "/b=green");
+
+        const copy = try list.clone(alloc);
+        try testing.expect(list.equal(copy));
+
+        var other: Self = .{};
+        try other.parseCLI(alloc, "/a=red");
+        try other.parseCLI(alloc, "/b=blue");
+        try testing.expect(!list.equal(other));
+    }
+
+    test "formatConfig" {
+        const testing = std.testing;
+        var arena = ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const alloc = arena.allocator();
+
+        {
+            var buf: std.Io.Writer.Allocating = .init(testing.allocator);
+            defer buf.deinit();
+
+            var list: Self = .{};
+            try list.formatEntry(formatterpkg.entryFormatter("a", &buf.writer));
+            try testing.expectEqualSlices(u8, "a = \n", buf.written());
+        }
+
+        {
+            var buf: std.Io.Writer.Allocating = .init(testing.allocator);
+            defer buf.deinit();
+
+            var list: Self = .{};
+            try list.parseCLI(alloc, "/a=red");
+            try list.parseCLI(alloc, "/b=none");
+            try list.formatEntry(formatterpkg.entryFormatter("a", &buf.writer));
+            try testing.expectEqualSlices(u8, "a = /a=red\na = /b=none\n", buf.written());
+        }
+    }
+};
+
 /// See "link" for documentation.
 pub const RepeatableLink = struct {
     const Self = @This();
@@ -9594,6 +9902,29 @@ pub const WindowShowTabBar = enum {
     always,
     auto,
     never,
+};
+
+/// See tab-color-directory
+pub const TabColor = enum(c_int) {
+    none,
+    blue,
+    purple,
+    pink,
+    red,
+    orange,
+    yellow,
+    green,
+    teal,
+    graphite,
+
+    pub const getGObjectType = switch (build_config.app_runtime) {
+        .gtk => @import("gobject").ext.defineEnum(
+            TabColor,
+            .{ .name = "GhosttyTabColor" },
+        ),
+
+        .none => void,
+    };
 };
 
 /// See drag-handle

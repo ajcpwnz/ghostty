@@ -776,6 +776,8 @@ pub const Application = extern struct {
 
             .set_window_theme => Action.setWindowTheme(self, value),
 
+            .tab_color => Action.tabColor(target, value),
+
             .render => Action.render(target),
 
             .resize_split => return Action.resizeSplit(target, value),
@@ -2729,6 +2731,16 @@ const Action = struct {
         switch (target) {
             .app => log.warn("pwd to app is unexpected", .{}),
             .surface => |surface| surface.rt_surface.gobj().setPwd(value.pwd),
+        }
+    }
+
+    pub fn tabColor(
+        target: apprt.Target,
+        value: apprt.action.TabColor,
+    ) void {
+        switch (target) {
+            .app => log.warn("tab_color to app is unexpected", .{}),
+            .surface => |surface| surface.rt_surface.gobj().setTabColor(value),
         }
     }
 

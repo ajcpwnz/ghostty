@@ -367,6 +367,15 @@ pub const Action = union(Key) {
     /// Set the application window theme for this session.
     set_window_theme: WindowTheme,
 
+    /// The tab color requested by the target surface has changed. This
+    /// is currently derived from the `tab-color-directory` configuration
+    /// and the surface's working directory.
+    ///
+    /// The apprt should show this color on the tab containing the surface
+    /// while the surface is the focused surface of that tab. A tab color
+    /// chosen manually by the user should take precedence over this.
+    tab_color: TabColor,
+
     /// Sync with: ghostty_action_tag_e
     pub const Key = enum(c_int) {
         quit,
@@ -440,6 +449,7 @@ pub const Action = union(Key) {
         move_tab_to_new_window,
         resize_window,
         set_window_theme,
+        tab_color,
 
         test "ghostty.h Action.Key" {
             try lib.checkGhosttyHEnum(Key, "GHOSTTY_ACTION_");
@@ -788,6 +798,12 @@ pub const SetTitle = struct {
         try writer.print("{s}{{ {s} }}", .{ @typeName(@This()), value.title });
     }
 };
+
+pub const TabColor = configpkg.Config.TabColor;
+
+test "ghostty.h TabColor" {
+    try lib.checkGhosttyHEnum(TabColor, "GHOSTTY_ACTION_TAB_COLOR_");
+}
 
 pub const Pwd = struct {
     pwd: [:0]const u8,

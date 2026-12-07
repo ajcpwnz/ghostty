@@ -280,6 +280,26 @@ pub const Surface = extern struct {
             );
         };
 
+        pub const @"tab-color" = struct {
+            pub const name = "tab-color";
+            const impl = gobject.ext.defineProperty(
+                name,
+                Self,
+                configpkg.Config.TabColor,
+                .{
+                    .default = .none,
+                    .accessor = gobject.ext.typedAccessor(
+                        Self,
+                        configpkg.Config.TabColor,
+                        .{
+                            .getter = getTabColor,
+                            .setter = setTabColor,
+                        },
+                    ),
+                },
+            );
+        };
+
         pub const title = struct {
             pub const name = "title";
             const impl = gobject.ext.defineProperty(
@@ -633,6 +653,10 @@ pub const Surface = extern struct {
         /// start in this pwd. If it is set after, it has no impact on the
         /// core surface.
         pwd: ?[:0]const u8 = null,
+
+        /// The tab color requested by the core surface. This is derived
+        /// from tab-color-directory and the current working directory.
+        tab_color: configpkg.Config.TabColor = .none,
 
         /// The title of this surface, if any has been set.
         title: ?[:0]const u8 = null,
@@ -2366,6 +2390,17 @@ pub const Surface = extern struct {
             &size,
         );
         self.as(gobject.Object).notifyByPspec(properties.@"min-size".impl.param_spec);
+    }
+
+    pub fn getTabColor(self: *Self) configpkg.Config.TabColor {
+        return self.private().tab_color;
+    }
+
+    pub fn setTabColor(self: *Self, color: configpkg.Config.TabColor) void {
+        const priv = self.private();
+        if (priv.tab_color == color) return;
+        priv.tab_color = color;
+        self.as(gobject.Object).notifyByPspec(properties.@"tab-color".impl.param_spec);
     }
 
     pub fn getMouseShape(self: *Self) terminal.MouseShape {
@@ -4104,6 +4139,7 @@ pub const Surface = extern struct {
                 properties.@"mouse-hidden".impl,
                 properties.@"mouse-hover-url".impl,
                 properties.pwd.impl,
+                properties.@"tab-color".impl,
                 properties.title.impl,
                 properties.@"title-override".impl,
                 properties.zoom.impl,

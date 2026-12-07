@@ -27,7 +27,7 @@ class TerminalWindow: NSWindow {
 
     /// Visual indicator that mirrors the selected tab color.
     private lazy var tabColorIndicator: NSHostingView<TabColorIndicatorView> = {
-        let view = NSHostingView(rootView: TabColorIndicatorView(tabColor: tabColor))
+        let view = NSHostingView(rootView: TabColorIndicatorView(tabColor: displayedTabColor))
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
     }()
@@ -64,9 +64,24 @@ class TerminalWindow: NSWindow {
     var tabColor: TerminalTabColor = .none {
         didSet {
             guard tabColor != oldValue else { return }
-            tabColorIndicator.rootView = TabColorIndicatorView(tabColor: tabColor)
+            tabColorIndicator.rootView = TabColorIndicatorView(tabColor: displayedTabColor)
             invalidateRestorableState()
         }
+    }
+
+    /// The color requested by the focused surface via `tab-color-directory`. This
+    /// isn't saved with the window state because it is derived from the configuration.
+    var directoryTabColor: TerminalTabColor = .none {
+        didSet {
+            guard directoryTabColor != oldValue else { return }
+            tabColorIndicator.rootView = TabColorIndicatorView(tabColor: displayedTabColor)
+        }
+    }
+
+    /// The color shown on the tab. A color chosen manually from the tab context menu
+    /// takes precedence over the directory color.
+    var displayedTabColor: TerminalTabColor {
+        tabColor != .none ? tabColor : directoryTabColor
     }
 
     // MARK: NSWindow Overrides
@@ -159,7 +174,7 @@ class TerminalWindow: NSWindow {
         // Setup the accessory view for tabs that shows our keyboard shortcuts,
         // zoomed state, etc. Note I tried to use SwiftUI here but ran into issues
         // where buttons were not clickable on macOS 15.
-        tabColorIndicator.rootView = TabColorIndicatorView(tabColor: tabColor)
+        tabColorIndicator.rootView = TabColorIndicatorView(tabColor: displayedTabColor)
 
         let stackView = NSStackView()
         stackView.orientation = .horizontal

@@ -651,6 +651,9 @@ extension Ghostty {
             case GHOSTTY_ACTION_PWD:
                 pwdChanged(app, target: target, v: action.action.pwd)
 
+            case GHOSTTY_ACTION_TAB_COLOR:
+                tabColorChanged(app, target: target, v: action.action.tab_color)
+
             case GHOSTTY_ACTION_OPEN_CONFIG:
                 openConfig(app)
 
@@ -1952,6 +1955,48 @@ extension Ghostty {
                 guard let surfaceView = self.surfaceView(from: surface) else { return }
                 guard let pwd = String(cString: v.pwd, encoding: .utf8) else { return }
                 surfaceView.pwd = pwd
+
+            default:
+                assertionFailure()
+            }
+        }
+
+        private static func tabColorChanged(
+            _ app: ghostty_app_t,
+            target: ghostty_target_s,
+            v: ghostty_action_tab_color_e) {
+            switch target.tag {
+            case GHOSTTY_TARGET_APP:
+                Ghostty.logger.warning("tab color does nothing with an app target")
+                return
+
+            case GHOSTTY_TARGET_SURFACE:
+                guard let surface = target.target.surface else { return }
+                guard let surfaceView = self.surfaceView(from: surface) else { return }
+                switch v {
+                case GHOSTTY_ACTION_TAB_COLOR_NONE:
+                    surfaceView.tabColor = .none
+                case GHOSTTY_ACTION_TAB_COLOR_BLUE:
+                    surfaceView.tabColor = .blue
+                case GHOSTTY_ACTION_TAB_COLOR_PURPLE:
+                    surfaceView.tabColor = .purple
+                case GHOSTTY_ACTION_TAB_COLOR_PINK:
+                    surfaceView.tabColor = .pink
+                case GHOSTTY_ACTION_TAB_COLOR_RED:
+                    surfaceView.tabColor = .red
+                case GHOSTTY_ACTION_TAB_COLOR_ORANGE:
+                    surfaceView.tabColor = .orange
+                case GHOSTTY_ACTION_TAB_COLOR_YELLOW:
+                    surfaceView.tabColor = .yellow
+                case GHOSTTY_ACTION_TAB_COLOR_GREEN:
+                    surfaceView.tabColor = .green
+                case GHOSTTY_ACTION_TAB_COLOR_TEAL:
+                    surfaceView.tabColor = .teal
+                case GHOSTTY_ACTION_TAB_COLOR_GRAPHITE:
+                    surfaceView.tabColor = .graphite
+                default:
+                    Ghostty.logger.warning("unknown tab color=\(v.rawValue, privacy: .public)")
+                }
 
             default:
                 assertionFailure()

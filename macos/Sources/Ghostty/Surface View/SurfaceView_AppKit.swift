@@ -109,6 +109,10 @@ extension Ghostty {
         /// True when the bell is active. This is set inactive on focus or event.
         @Published private(set) var bell: Bool = false
 
+        /// The tab color requested by the core for this surface. This is derived from
+        /// `tab-color-directory` and the current working directory.
+        @Published var tabColor: TerminalTabColor = .none
+
         /// A clipboard confirmation waiting to be handled by its controller.
         @Published var pendingClipboardConfirmation: ClipboardConfirmationRequest? {
             didSet {

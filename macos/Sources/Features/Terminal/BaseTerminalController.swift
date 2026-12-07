@@ -893,10 +893,21 @@ class BaseTerminalController: NSWindowController,
                 .map { [weak self] in self?.computeTitle(title: $0, bell: $1) ?? "" }
                 .sink { [weak self] in self?.titleDidChange(to: $0) }
                 .store(in: &focusedSurfaceCancellables)
+
+            // The tab color from tab-color-directory follows the focused surface
+            // in the same way as the title.
+            titleSurface.$tabColor
+                .sink { [weak self] in self?.directoryTabColorDidChange(to: $0) }
+                .store(in: &focusedSurfaceCancellables)
         } else {
             // There is no surface to listen to titles for.
             titleDidChange(to: "👻")
+            directoryTabColorDidChange(to: .none)
         }
+    }
+
+    private func directoryTabColorDidChange(to color: TerminalTabColor) {
+        (window as? TerminalWindow)?.directoryTabColor = color
     }
 
     private func computeTitle(title: String, bell: Bool) -> String {

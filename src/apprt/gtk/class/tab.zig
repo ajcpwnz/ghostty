@@ -105,6 +105,28 @@ pub const Tab = extern struct {
             );
         };
 
+        /// The tab color requested by the active surface. This is
+        /// usually bound to the active surface. See tab-color-directory.
+        pub const @"directory-tab-color" = struct {
+            pub const name = "directory-tab-color";
+            const impl = gobject.ext.defineProperty(
+                name,
+                Self,
+                configpkg.Config.TabColor,
+                .{
+                    .default = .none,
+                    .accessor = gobject.ext.typedAccessor(
+                        Self,
+                        configpkg.Config.TabColor,
+                        .{
+                            .getter = getDirectoryTabColor,
+                            .setter = setDirectoryTabColor,
+                        },
+                    ),
+                },
+            );
+        };
+
         pub const tooltip = struct {
             pub const name = "tooltip";
             const impl = gobject.ext.defineProperty(
@@ -174,9 +196,16 @@ pub const Tab = extern struct {
         /// Color chosen from the tab context menu, or null for none.
         tab_color: ?adw.AccentColor = null,
 
-        /// Indicator icon rendered for `tab_color`, kept so that it is only
-        /// rendered when the color changes.
+        /// Color requested by the active surface via tab-color-directory.
+        /// This is only shown if `tab_color` is null.
+        directory_tab_color: configpkg.Config.TabColor = .none,
+
+        /// Indicator icon rendered for the displayed color, kept so that
+        /// it is only rendered when the color changes.
         tab_color_icon: ?*gdk.Texture = null,
+
+        /// The color that `tab_color_icon` was rendered for.
+        tab_color_icon_color: ?adw.AccentColor = null,
 
         // Template bindings
         split_tree: *SplitTree,
@@ -282,6 +311,45 @@ pub const Tab = extern struct {
         const priv = self.private();
         if (priv.tab_color == color) return;
         priv.tab_color = color;
+        self.updateColorIndicator();
+    }
+
+    pub fn getDirectoryTabColor(self: *Self) configpkg.Config.TabColor {
+        return self.private().directory_tab_color;
+    }
+
+    pub fn setDirectoryTabColor(self: *Self, color: configpkg.Config.TabColor) void {
+        const priv = self.private();
+        if (priv.directory_tab_color == color) return;
+        priv.directory_tab_color = color;
+        self.as(gobject.Object).notifyByPspec(properties.@"directory-tab-color".impl.param_spec);
+        self.updateColorIndicator();
+    }
+
+    /// The color to show on the tab. A color chosen manually from the
+    /// tab context menu takes precedence over a directory color.
+    fn displayedTabColor(self: *Self) ?adw.AccentColor {
+        const priv = self.private();
+        return priv.tab_color orelse switch (priv.directory_tab_color) {
+            .none => null,
+            .blue => .blue,
+            .purple => .purple,
+            .pink => .pink,
+            .red => .red,
+            .orange => .orange,
+            .yellow => .yellow,
+            .green => .green,
+            .teal => .teal,
+            .graphite => .slate,
+        };
+    }
+
+    /// Render the indicator icon for the displayed color if it changed.
+    fn updateColorIndicator(self: *Self) void {
+        const priv = self.private();
+        const color = self.displayedTabColor();
+        if (priv.tab_color_icon_color == color) return;
+        priv.tab_color_icon_color = color;
         if (priv.tab_color_icon) |v| v.unref();
         priv.tab_color_icon = if (color) |c| tab_color_swatch.createIndicatorIcon(c) else null;
         self.syncColorIndicator();
@@ -361,6 +429,7 @@ pub const Tab = extern struct {
         if (priv.tab_color_icon) |v| {
             v.unref();
             priv.tab_color_icon = null;
+            priv.tab_color_icon_color = null;
         }
 
         gtk.Widget.disposeTemplate(
@@ -594,6 +663,7 @@ pub const Tab = extern struct {
             gobject.ext.registerProperties(class, &.{
                 properties.@"active-surface".impl,
                 properties.config.impl,
+                properties.@"directory-tab-color".impl,
                 properties.@"split-tree".impl,
                 properties.@"surface-tree".impl,
                 properties.title.impl,

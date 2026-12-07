@@ -174,6 +174,10 @@ selection_scroll_active: bool = false,
 /// always enabled in this state.
 readonly: bool = false,
 
+/// The tab color last reported to the apprt for this surface. This is
+/// derived from tab-color-directory and our working directory.
+tab_color: configpkg.Config.TabColor = .none,
+
 /// Used to send notifications that long running commands have finished.
 /// Requires that shell integration be active. Should represent a nanosecond
 /// precision timestamp. It does not necessarily need to correspond to the
@@ -351,6 +355,7 @@ const DerivedConfig = struct {
     notify_on_command_finish_action: configpkg.Config.NotifyOnCommandFinishAction,
     notify_on_command_finish_after: Duration,
     key_remaps: input.KeyRemapSet,
+    tab_color_directory: configpkg.Config.RepeatableTabColorDirectory,
 
     const Link = struct {
         regex: oni.Regex,
@@ -432,6 +437,7 @@ const DerivedConfig = struct {
             .notify_on_command_finish_action = config.@"notify-on-command-finish-action",
             .notify_on_command_finish_after = config.@"notify-on-command-finish-after",
             .key_remaps = try config.@"key-remap".clone(alloc),
+            .tab_color_directory = try config.@"tab-color-directory".clone(alloc),
 
             // Assignments happen sequentially so we have to do this last
             // so that the memory is captured from allocs above.
@@ -822,6 +828,12 @@ pub fn init(
         .shell => {},
     };
 
+    // Report our initial tab color if our initial working directory
+    // has one configured.
+    self.updateTabColorFromPwd() catch |err| {
+        log.warn("unable to set initial tab color: {}", .{err});
+    };
+
     // We are no longer the first surface
     app.first = false;
 }
@@ -1134,6 +1146,8 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
                 .pwd,
                 .{ .pwd = str },
             );
+
+            try self.updateTabColor(str);
         },
 
         .close => self.close(),
@@ -1899,6 +1913,9 @@ pub fn updateConfig(
         .{ .title = title },
     );
 
+    // Our tab color directories may have changed.
+    try self.updateTabColorFromPwd();
+
     // Notify the window
     _ = try self.rt_app.performAction(
         .{ .surface = self },
@@ -2187,6 +2204,31 @@ pub fn pwd(
     defer self.renderer_state.mutex.unlock(global.io());
     const terminal_pwd = self.io.terminal.getPwd() orelse return null;
     return try alloc.dupe(u8, terminal_pwd);
+}
+
+/// Update the tab color for the given working directory, notifying the
+/// apprt if the color changed. A null pwd means the working directory
+/// is unknown.
+fn updateTabColor(self: *Surface, pwd_: ?[]const u8) !void {
+    const color: configpkg.Config.TabColor = if (pwd_) |v|
+        self.config.tab_color_directory.get(v)
+    else
+        .none;
+    if (color == self.tab_color) return;
+    self.tab_color = color;
+
+    _ = try self.rt_app.performAction(
+        .{ .surface = self },
+        .tab_color,
+        color,
+    );
+}
+
+/// Update the tab color using the terminal's current working directory.
+fn updateTabColorFromPwd(self: *Surface) !void {
+    const pwd_ = try self.pwd(self.alloc);
+    defer if (pwd_) |v| self.alloc.free(v);
+    try self.updateTabColor(pwd_);
 }
 
 /// Resolves a relative file path to an absolute path using the terminal's pwd.
